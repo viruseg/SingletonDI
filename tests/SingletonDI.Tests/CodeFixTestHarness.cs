@@ -76,56 +76,85 @@ internal static class CodeFixTestHarness
     }
 
     /// <summary>
-    /// Produces the text changes that a fix-all run would have to merge for every
-    /// diagnostic of <paramref name="diagnosticId"/> in the document.
+    /// Runs the provider's own fix-all provider over every diagnostic of
+    /// <paramref name="diagnosticId"/> in the document and returns the text the document has
+    /// afterwards.
     /// </summary>
-    /// <remarks>
-    /// The batch fixer itself is internal Roslyn API and cannot be executed from a test.
-    /// Non-overlapping changes are the precondition it needs to apply all fixes in one
-    /// pass, so this is the property the tests can assert.
-    /// </remarks>
-    internal static async Task<ImmutableArray<TextChange>> GetFixAllTextChangesAsync(
+    /// <param name="source">The document text to fix.</param>
+    /// <param name="diagnosticId">The diagnostic to fix everywhere it occurs.</param>
+    /// <param name="provider">The code fix provider under test.</param>
+    /// <param name="equivalenceKey">
+    /// The equivalence key of the code action the IDE would run fix-all for. An IDE fixes all
+    /// occurrences of one action, not of one provider, so the key selects which of a provider's
+    /// actions the run stands for; Roslyn returns no fixes at all when it does not match.
+    /// </param>
+    /// <returns>The fixed document text.</returns>
+    internal static async Task<string> ApplyFixAllAsync(
         string source,
         string diagnosticId,
-        CodeFixProvider provider)
+        CodeFixProvider provider,
+        string equivalenceKey)
     {
         var workspace = await CreateWorkspaceAsync(source, diagnosticId);
         var document = workspace.Document;
-        var registered = new List<(CodeAction Action, Diagnostic Diagnostic)>();
+        var fixAllProvider = provider.GetFixAllProvider()
+            ?? throw new InvalidOperationException(
+                $"{provider.GetType().Name} returned no fix-all provider.");
+        var context = new FixAllContext(
+            document,
+            (TextSpan?)null,
+            provider,
+            FixAllScope.Document,
+            equivalenceKey,
+            [diagnosticId],
+            new GeneratedDiagnosticProvider(workspace.Diagnostics),
+            CancellationToken.None);
 
-        foreach (var diagnostic in workspace.Diagnostics)
+        var action = await fixAllProvider.GetFixAsync(context);
+        if (action is null)
         {
-            var context = new CodeFixContext(
-                document,
-                diagnostic,
-                (action, fixedDiagnostics) => registered.Add((action, fixedDiagnostics.Single())),
-                CancellationToken.None);
-            await provider.RegisterCodeFixesAsync(context);
+            throw new InvalidOperationException(
+                $"Fix-all for {diagnosticId} ('{equivalenceKey}') produced no code action.");
         }
 
-        var changes = ImmutableArray.CreateBuilder<TextChange>();
-        foreach (var (action, _) in registered)
+        var operations = await action.GetOperationsAsync(CancellationToken.None);
+        var applyChanges = operations.OfType<ApplyChangesOperation>().SingleOrDefault();
+        if (applyChanges is null)
         {
-            var operations = await action.GetOperationsAsync(CancellationToken.None);
-            var applyChanges = operations.OfType<ApplyChangesOperation>().SingleOrDefault();
-            if (applyChanges is null)
-            {
-                throw new InvalidOperationException(
-                    $"Code fix '{action.Title}' did not produce a single document change.");
-            }
-
-            var changedDocument = applyChanges.ChangedSolution.GetDocument(document.Id);
-            if (changedDocument is null)
-            {
-                throw new InvalidOperationException(
-                    $"Code fix '{action.Title}' did not change the source document.");
-            }
-
-            changes.AddRange(await changedDocument.GetTextChangesAsync(document));
+            throw new InvalidOperationException(
+                $"Fix-all for {diagnosticId} did not produce a single document change.");
         }
 
-        Assert.NotEmpty(changes);
-        return changes.ToImmutable();
+        var fixedDocument = applyChanges.ChangedSolution.GetDocument(document.Id)
+            ?? throw new InvalidOperationException(
+                $"Fix-all for {diagnosticId} did not change the source document.");
+        var text = await fixedDocument.GetTextAsync(CancellationToken.None);
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// Stands in for the analysis a fix-all run asks the host for.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="FixAllContext.DiagnosticProvider"/> is public, so a test can build the context the
+    /// IDE builds. The generator reports its diagnostics against its own compilation, and the batch
+    /// fixer resolves a diagnostic to a document through the solution, so the harness compiles the
+    /// very syntax tree the workspace document holds.
+    /// </remarks>
+    private sealed class GeneratedDiagnosticProvider(ImmutableArray<Diagnostic> diagnostics)
+        : FixAllContext.DiagnosticProvider
+    {
+        public override Task<IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(
+            Document document,
+            CancellationToken cancellationToken) => Task.FromResult<IEnumerable<Diagnostic>>(diagnostics);
+
+        public override Task<IEnumerable<Diagnostic>> GetProjectDiagnosticsAsync(
+            Project project,
+            CancellationToken cancellationToken) => Task.FromResult<IEnumerable<Diagnostic>>(diagnostics);
+
+        public override Task<IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(
+            Project project,
+            CancellationToken cancellationToken) => Task.FromResult<IEnumerable<Diagnostic>>(diagnostics);
     }
 
     private static async Task<CodeFixWorkspace> CreateWorkspaceAsync(
@@ -134,24 +163,6 @@ internal static class CodeFixTestHarness
     {
         var parseOptions = new CSharpParseOptions(LanguageVersion.Latest);
         var references = CreateReferences();
-        var compilation = CSharpCompilation.Create(
-            "CodeFixTestAssembly",
-            [CSharpSyntaxTree.ParseText(source, parseOptions)],
-            references,
-            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
-        GeneratorDriver driver = CSharpGeneratorDriver.Create(
-            new ISourceGenerator[] { new SingletonDIGenerator().AsSourceGenerator() },
-            additionalTexts: Array.Empty<AdditionalText>(),
-            parseOptions: parseOptions,
-            optionsProvider: null,
-            driverOptions: new GeneratorDriverOptions(
-                IncrementalGeneratorOutputKind.None,
-                trackIncrementalGeneratorSteps: false,
-                baseDirectory: null));
-        driver.RunGeneratorsAndUpdateCompilation(compilation, out _, out var generatorDiagnostics);
-        var diagnostics = generatorDiagnostics
-            .Where(item => item.Id == diagnosticId)
-            .ToImmutableArray();
 
         var workspace = new AdhocWorkspace();
         var projectId = ProjectId.CreateNewId("CodeFixTestProject");
@@ -169,7 +180,29 @@ internal static class CodeFixTestHarness
             .AddProject(projectInfo)
             .AddDocument(documentId, "Source.cs", SourceText.From(source));
         var document = solution.GetDocument(documentId)!;
-        await document.GetSyntaxRootAsync();
+        var documentTree = (await document.GetSyntaxTreeAsync(CancellationToken.None))!;
+
+        // The compilation takes the workspace document's own tree, so the generator's diagnostics
+        // point at the very tree a fix-all run resolves them through.
+        var compilation = CSharpCompilation.Create(
+            "CodeFixTestAssembly",
+            [documentTree],
+            references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            new ISourceGenerator[] { new SingletonDIGenerator().AsSourceGenerator() },
+            additionalTexts: Array.Empty<AdditionalText>(),
+            parseOptions: parseOptions,
+            optionsProvider: null,
+            driverOptions: new GeneratorDriverOptions(
+                IncrementalGeneratorOutputKind.None,
+                trackIncrementalGeneratorSteps: false,
+                baseDirectory: null));
+        driver.RunGeneratorsAndUpdateCompilation(compilation, out _, out var generatorDiagnostics);
+        var diagnostics = generatorDiagnostics
+            .Where(item => item.Id == diagnosticId)
+            .ToImmutableArray();
+
         return new CodeFixWorkspace(workspace, document, diagnostics);
     }
 

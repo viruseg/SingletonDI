@@ -1725,7 +1725,7 @@ public class CodeFixProviderTests
     }
 
     [Fact]
-    public async Task DM0010_FixAllChangesDoNotOverlap()
+    public async Task DM0010_FixAllRemovesTheDuplicateFromEveryAttribute()
     {
         const string source = """
             using SingletonDI.Attributes;
@@ -1751,17 +1751,131 @@ public class CodeFixProviderTests
             }
             """;
 
-        var changes = await CodeFixTestHarness.GetFixAllTextChangesAsync(
+        var expected = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceB
+            {
+            }
+
+            [SingletonDIConsume(typeof(ServiceA))]
+            public partial class FirstConsumer
+            {
+            }
+
+            [SingletonDIConsume(typeof(ServiceB))]
+            public partial class SecondConsumer
+            {
+            }
+            """;
+
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
             source,
             "DM0010",
-            new SingletonDIConsumerCodeFixProvider());
+            new SingletonDIConsumerCodeFixProvider(),
+            "Remove duplicate type");
 
-        Assert.Equal(2, changes.Length);
-        AssertNoOverlap(changes);
+        AssertEqualSource(expected, fixedText);
     }
 
     [Fact]
-    public async Task DM0007_FixAllChangesDoNotOverlap()
+    public async Task DM0010_FixAllRemovesEveryDuplicateFromOneAttribute()
+    {
+        const string source = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIConsume(typeof(ServiceA), typeof(ServiceA), typeof(ServiceA))]
+            public partial class Consumer
+            {
+            }
+            """;
+
+        const string expected = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIConsume(typeof(ServiceA))]
+            public partial class Consumer
+            {
+            }
+            """;
+
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
+            source,
+            "DM0010",
+            new SingletonDIConsumerCodeFixProvider(),
+            "Remove duplicate type");
+
+        AssertEqualSource(expected, fixedText);
+    }
+
+    [Fact]
+    public async Task DM0010_FixAllRemovesEveryDuplicateOfTwoPairsInOneAttribute()
+    {
+        const string source = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceB
+            {
+            }
+
+            [SingletonDIConsume(typeof(ServiceA), typeof(ServiceA), typeof(ServiceB), typeof(ServiceB))]
+            public partial class Consumer
+            {
+            }
+            """;
+
+        const string expected = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceB
+            {
+            }
+
+            [SingletonDIConsume(typeof(ServiceA), typeof(ServiceB))]
+            public partial class Consumer
+            {
+            }
+            """;
+
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
+            source,
+            "DM0010",
+            new SingletonDIConsumerCodeFixProvider(),
+            "Remove duplicate type");
+
+        AssertEqualSource(expected, fixedText);
+    }
+
+    [Fact]
+    public async Task DM0007_FixAllAddsPartialToEveryConsumer()
     {
         const string source = """
             using SingletonDI.Attributes;
@@ -1782,17 +1896,36 @@ public class CodeFixProviderTests
             }
             """;
 
-        var changes = await CodeFixTestHarness.GetFixAllTextChangesAsync(
+        const string expected = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class Service
+            {
+            }
+
+            [SingletonDIConsume(typeof(Service))]
+            public partial class FirstConsumer
+            {
+            }
+
+            [SingletonDIConsume(typeof(Service))]
+            public partial class SecondConsumer
+            {
+            }
+            """;
+
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
             source,
             "DM0007",
-            new SingletonDIPartialCodeFixProvider());
+            new SingletonDIPartialCodeFixProvider(),
+            "Add 'partial' modifier");
 
-        Assert.Equal(2, changes.Length);
-        AssertNoOverlap(changes);
+        AssertEqualSource(expected, fixedText);
     }
 
     [Fact]
-    public async Task DM0004_FixAllChangesDoNotOverlap()
+    public async Task DM0004_FixAllAddsAConstructorToEveryService()
     {
         const string source = """
             using SingletonDI.Attributes;
@@ -1814,48 +1947,129 @@ public class CodeFixProviderTests
             }
             """;
 
-        var changes = await CodeFixTestHarness.GetFixAllTextChangesAsync(
-            source,
-            "DM0004",
-            new SingletonDIProviderCodeFixProvider());
-
-        Assert.Equal(2, changes.Length);
-        AssertNoOverlap(changes);
-    }
-
-    [Fact]
-    public async Task DM0010_FixAllChangesDoNotOverlapForTwoDuplicatePairsInOneAttribute()
-    {
-        const string source = """
+        const string expected = """
             using SingletonDI.Attributes;
 
             [SingletonDIProvide]
-            public class ServiceA
+            public class FirstService
             {
+                public FirstService()
+                {
+                }
             }
 
             [SingletonDIProvide]
-            public class ServiceB
+            public class SecondService
             {
-            }
-
-            [SingletonDIConsume(typeof(ServiceA), typeof(ServiceA), typeof(ServiceB), typeof(ServiceB))]
-            public partial class Consumer
-            {
+                public SecondService()
+                {
+                }
             }
             """;
 
-        var changes = await CodeFixTestHarness.GetFixAllTextChangesAsync(
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
             source,
-            "DM0010",
-            new SingletonDIConsumerCodeFixProvider());
+            "DM0004",
+            new SingletonDIProviderCodeFixProvider(),
+            "Add public parameterless constructor");
 
-        Assert.Equal(2, changes.Length);
-        AssertNoOverlap(changes);
+        AssertEqualSource(expected, fixedText);
     }
 
     [Fact]
-    public async Task DM0036_FixAllChangesDoNotOverlapForTwoUnusedTypes()
+    public async Task DM0005_FixAllMakesEveryInitializeAsyncPublic()
+    {
+        const string source = """
+            using System.Threading.Tasks;
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class FirstService
+            {
+                private Task InitializeAsync() => Task.CompletedTask;
+            }
+
+            [SingletonDIProvide]
+            public class SecondService
+            {
+                private Task InitializeAsync() => Task.CompletedTask;
+            }
+            """;
+
+        const string expected = """
+            using System.Threading.Tasks;
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class FirstService
+            {
+                public Task InitializeAsync() => Task.CompletedTask;
+            }
+
+            [SingletonDIProvide]
+            public class SecondService
+            {
+                public Task InitializeAsync() => Task.CompletedTask;
+            }
+            """;
+
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
+            source,
+            "DM0005",
+            new SingletonDIProviderCodeFixProvider(),
+            "Make method public");
+
+        AssertEqualSource(expected, fixedText);
+    }
+
+    [Fact]
+    public async Task DM0012_FixAllRemovesStaticFromEveryInitializeAsync()
+    {
+        const string source = """
+            using System.Threading.Tasks;
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class FirstService
+            {
+                public static Task InitializeAsync() => Task.CompletedTask;
+            }
+
+            [SingletonDIProvide]
+            public class SecondService
+            {
+                public static Task InitializeAsync() => Task.CompletedTask;
+            }
+            """;
+
+        const string expected = """
+            using System.Threading.Tasks;
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class FirstService
+            {
+                public Task InitializeAsync() => Task.CompletedTask;
+            }
+
+            [SingletonDIProvide]
+            public class SecondService
+            {
+                public Task InitializeAsync() => Task.CompletedTask;
+            }
+            """;
+
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
+            source,
+            "DM0012",
+            new SingletonDIProviderCodeFixProvider(),
+            "Remove static modifier");
+
+        AssertEqualSource(expected, fixedText);
+    }
+
+    [Fact]
+    public async Task DM0036_FixAllRemovesTheUnusedTypeFromEveryAttribute()
     {
         const string source = """
             using SingletonDI.Attributes;
@@ -1884,27 +2098,233 @@ public class CodeFixProviderTests
             }
             """;
 
-        var changes = await CodeFixTestHarness.GetFixAllTextChangesAsync(
+        const string expected = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceB
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceC
+            {
+                public static int Value => 1;
+            }
+
+            [SingletonDIConsume(typeof(ServiceC))]
+            public partial class Consumer
+            {
+                public int Read() => ServiceC.Value;
+            }
+            """;
+
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
             source,
             "DM0036",
-            new SingletonDIConsumerCodeFixProvider());
+            new SingletonDIConsumerCodeFixProvider(),
+            "Remove unused dependency");
 
-        Assert.Equal(2, changes.Length);
-        AssertNoOverlap(changes);
+        AssertEqualSource(expected, fixedText);
     }
 
-    private static void AssertNoOverlap(ImmutableArray<TextChange> changes)
+    [Fact]
+    public async Task DM0036_FixAllRemovesEveryUnusedTypeFromOneAttribute()
     {
-        var ordered = changes
-            .OrderBy(change => change.Span.Start)
-            .ThenBy(change => change.Span.End)
-            .ToArray();
-        for (var index = 1; index < ordered.Length; index++)
-        {
-            Assert.True(
-                ordered[index - 1].Span.End <= ordered[index].Span.Start,
-                $"Fix-all changes overlap: [{ordered[index - 1].Span}] and [{ordered[index].Span}].");
-        }
+        const string source = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceB
+            {
+            }
+
+            [SingletonDIConsume(typeof(ServiceA), typeof(ServiceB))]
+            public partial class Consumer
+            {
+            }
+            """;
+
+        const string expected = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceB
+            {
+            }
+
+            public partial class Consumer
+            {
+            }
+            """;
+
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
+            source,
+            "DM0036",
+            new SingletonDIConsumerCodeFixProvider(),
+            "Remove unused dependency");
+
+        AssertEqualSource(expected, fixedText);
+    }
+
+    [Fact]
+    public async Task DM0036_FixAllKeepsTheUsedTypeOfAnAttributeWhoseOthersAreUnused()
+    {
+        const string source = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceB
+            {
+                public static int Value => 1;
+            }
+
+            [SingletonDIProvide]
+            public class ServiceC
+            {
+            }
+
+            [SingletonDIConsume(typeof(ServiceA), typeof(ServiceB), typeof(ServiceC))]
+            public partial class Consumer
+            {
+                public int Read() => ServiceB.Value;
+            }
+            """;
+
+        const string expected = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceB
+            {
+                public static int Value => 1;
+            }
+
+            [SingletonDIProvide]
+            public class ServiceC
+            {
+            }
+
+            [SingletonDIConsume(typeof(ServiceB))]
+            public partial class Consumer
+            {
+                public int Read() => ServiceB.Value;
+            }
+            """;
+
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
+            source,
+            "DM0036",
+            new SingletonDIConsumerCodeFixProvider(),
+            "Remove unused dependency");
+
+        AssertEqualSource(expected, fixedText);
+    }
+
+    [Fact]
+    public async Task DM0036_FixAllLeavesANestedDeclarationWithoutDiagnosticsAlone()
+    {
+        const string source = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceB
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceC
+            {
+                public static int Value => 1;
+            }
+
+            [SingletonDIConsume(typeof(ServiceA), typeof(ServiceB), typeof(ServiceC))]
+            public partial class Outer
+            {
+                [SingletonDIConsume(typeof(ServiceA), typeof(ServiceB), typeof(ServiceC))]
+                public partial class Inner
+                {
+                    public int Read() => ServiceC.Value;
+                }
+            }
+            """;
+
+        // Only Outer is reported: DM0036 names a dependency the consumer declares and never reads,
+        // and the scan it walks belongs to the consumer the attribute is on.
+        const string expected = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceB
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceC
+            {
+                public static int Value => 1;
+            }
+
+            [SingletonDIConsume(typeof(ServiceC))]
+            public partial class Outer
+            {
+                [SingletonDIConsume(typeof(ServiceA), typeof(ServiceB), typeof(ServiceC))]
+                public partial class Inner
+                {
+                    public int Read() => ServiceC.Value;
+                }
+            }
+            """;
+
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
+            source,
+            "DM0036",
+            new SingletonDIConsumerCodeFixProvider(),
+            "Remove unused dependency");
+
+        AssertEqualSource(expected, fixedText);
+    }
+
+    private static void AssertEqualSource(string expected, string actual)
+    {
+        Assert.Equal(
+            expected.ReplaceLineEndings("\n"),
+            actual.ReplaceLineEndings("\n"));
     }
 
     private static async Task VerifyConsumerCodeFixAsync(string testSource, string expectedSource, string diagnosticId)

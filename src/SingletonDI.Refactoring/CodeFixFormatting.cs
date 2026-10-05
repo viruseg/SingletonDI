@@ -61,35 +61,6 @@ internal static class CodeFixFormatting
     }
 
     /// <summary>
-    /// Removes one argument from an attribute argument list.
-    /// </summary>
-    /// <remarks>
-    /// <see cref="SyntaxFactory.SyntaxList{T}"/> removal already carries the removed argument's
-    /// trivia onto its neighbour and drops the separator that joined them, so the resulting list is
-    /// well formed without being formatted. Nothing here is marked for formatting: annotating the
-    /// list or the attribute would re-lay out the whole attribute and rewrite the spacing the user
-    /// wrote inside the parentheses.
-    /// </remarks>
-    /// <param name="argumentList">The list to remove from. It is left untouched.</param>
-    /// <param name="argumentToRemove">The argument to remove.</param>
-    /// <returns>
-    /// A list without <paramref name="argumentToRemove"/>, or the same list when the argument is not
-    /// in it or is the only one.
-    /// </returns>
-    internal static AttributeArgumentListSyntax RemoveArgument(
-        AttributeArgumentListSyntax argumentList,
-        AttributeArgumentSyntax argumentToRemove)
-    {
-        var arguments = argumentList.Arguments;
-        if (arguments.IndexOf(argumentToRemove) < 0 || arguments.Count < 2)
-        {
-            return argumentList;
-        }
-
-        return argumentList.WithArguments(arguments.Remove(argumentToRemove));
-    }
-
-    /// <summary>
     /// Removes one attribute from an attribute list that keeps at least one other attribute.
     /// </summary>
     /// <remarks>

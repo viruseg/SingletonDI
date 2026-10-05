@@ -73,7 +73,10 @@ instead of waiting silently for minutes; delete the lock file after confirming n
 
 - Use `GeneratorTestResult` for compilation and diagnostic assertions.
 - Use `CodeFixTestHarness` and `RefactoringTestHarness` for real code-action and refactoring pipelines.
-- `WellKnownFixAllProviders.BatchFixer` is internal Roslyn API and cannot be executed from a test; cover fix-all with `CodeFixTestHarness.GetFixAllTextChangesAsync` and assert that the text changes of one document do not overlap. Assert separately that every `CodeFixProvider` returns a non-null `GetFixAllProvider()`, since `null` silently disables fix-all in the IDE.
+- `WellKnownFixAllProviders.BatchFixer`, `FixAllContext` and its nested `DiagnosticProvider` are public, so cover fix-all with `CodeFixTestHarness.ApplyFixAllAsync`, which runs the provider's real `GetFixAllProvider()` over a real `FixAllContext` and asserts the resulting document text. Two details make that harness work: the compilation has to take the workspace document's own syntax tree, because the batch fixer resolves a diagnostic to a document through the solution, and the run has to pass the code action's equivalence key, because Roslyn returns no fixes at all when it does not match.
+- Never assert that fix-all changes do not overlap. The batch fixer drops an overlapping change silently, so non-overlap was a necessary but insufficient condition that passed for exactly the inputs that were broken.
+- `SingletonDIConsumerCodeFixProvider` does not use the batch fixer: two diagnostics on one consume attribute, or two consume attributes on one declaration, overlap, so it fixes a whole document in one pass through `FixAllProvider.Create`. Any new fix that removes part of a shared construct needs the same treatment.
+- Assert separately that every `CodeFixProvider` returns a non-null `GetFixAllProvider()`, since `null` silently disables fix-all in the IDE.
 - Start child `dotnet` processes only through `DotnetProcessRunner` so a stuck build cannot hang the test run.
 - Assert exact diagnostic IDs, severity, locations, messages, and generated compilation results.
 - Keep package smoke tests isolated from the repository NuGet cache and verify the packed package on SDK 10.
