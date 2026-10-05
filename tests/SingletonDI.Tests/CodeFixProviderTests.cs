@@ -1647,15 +1647,39 @@ public class CodeFixProviderTests
     {
         // A provider whose GetFixAllProvider returns null silently disables fix-all in the IDE.
         // Nothing asserted that, and AGENTS.md claimed fix-all was covered.
-        foreach (var provider in new CodeFixProvider[]
-                 {
-                     new SingletonDIProviderCodeFixProvider(),
-                     new SingletonDIPartialCodeFixProvider(),
-                     new SingletonDIConsumerCodeFixProvider()
-                 })
+        foreach (var provider in CreateCodeFixProviders())
         {
             Assert.NotNull(provider.GetFixAllProvider());
         }
+    }
+
+    [Fact]
+    public void EveryCodeFixProviderOffersFixAllForTheDocumentOnly()
+    {
+        // A fix-all run wider than the document asks the host for the diagnostics to fix. The host
+        // answers that from the compilation, and the generator reports its diagnostics through the
+        // generator driver instead, so the run finds nothing and reports success having changed
+        // nothing. Offering the document scope only leaves the IDE a fix that works.
+        foreach (var provider in CreateCodeFixProviders())
+        {
+            var fixAllProvider = provider.GetFixAllProvider()
+                ?? throw new InvalidOperationException(
+                    $"{provider.GetType().Name} returned no fix-all provider.");
+
+            Assert.Equal(
+                new[] { FixAllScope.Document },
+                fixAllProvider.GetSupportedFixAllScopes().ToArray());
+        }
+    }
+
+    private static CodeFixProvider[] CreateCodeFixProviders()
+    {
+        return
+        [
+            new SingletonDIProviderCodeFixProvider(),
+            new SingletonDIPartialCodeFixProvider(),
+            new SingletonDIConsumerCodeFixProvider()
+        ];
     }
 
     [Fact]
@@ -2318,6 +2342,44 @@ public class CodeFixProviderTests
             "Remove unused dependency");
 
         AssertEqualSource(expected, fixedText);
+    }
+
+    [Fact]
+    public async Task AWiderFixAllRunFindsNothingWhenTheHostAnswersFromTheCompilation()
+    {
+        // Why the document scope is the only one a provider offers. A wider scope asks the host for
+        // the diagnostics to fix, the host answers from the compilation, and the generator's
+        // diagnostics are not part of Compilation.GetDiagnostics, so the run changes nothing. The
+        // harness hands the diagnostics over everywhere else, which is what makes this the one case
+        // where the run has to be driven the way a host drives it.
+        const string source = """
+            using SingletonDI.Attributes;
+
+            [SingletonDIProvide]
+            public class ServiceA
+            {
+            }
+
+            [SingletonDIProvide]
+            public class ServiceB
+            {
+            }
+
+            [SingletonDIConsume(typeof(ServiceA), typeof(ServiceB))]
+            public partial class Consumer
+            {
+            }
+            """;
+
+        var fixedText = await CodeFixTestHarness.ApplyFixAllAsync(
+            source,
+            "DM0036",
+            new SingletonDIConsumerCodeFixProvider(),
+            "Remove unused dependency",
+            FixAllScope.Project,
+            diagnosticsFromCompilation: true);
+
+        Assert.Equal(source.ReplaceLineEndings("\n"), fixedText.ReplaceLineEndings("\n"));
     }
 
     private static void AssertEqualSource(string expected, string actual)

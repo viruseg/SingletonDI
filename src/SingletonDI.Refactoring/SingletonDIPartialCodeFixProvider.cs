@@ -21,12 +21,14 @@ public class SingletonDIPartialCodeFixProvider : CodeFixProvider
     private const string DiagnosticId = "DM0007";
     private const string Title = "Add 'partial' modifier";
 
+    private static readonly FixAllProvider BatchFixAll = new DocumentScopeFixAllProvider(
+        WellKnownFixAllProviders.BatchFixer);
+
     /// <inheritdoc />
     public override ImmutableArray<string> FixableDiagnosticIds => ImmutableArray.Create(DiagnosticId);
 
     /// <inheritdoc />
-    public override FixAllProvider? GetFixAllProvider() =>
-        WellKnownFixAllProviders.BatchFixer;
+    public override FixAllProvider? GetFixAllProvider() => BatchFixAll;
 
     /// <inheritdoc />
     public override async Task RegisterCodeFixesAsync(CodeFixContext context)

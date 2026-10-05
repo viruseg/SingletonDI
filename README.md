@@ -535,6 +535,8 @@ The analyzer ships a code fix for `DM0004`, `DM0005`, `DM0007`, `DM0010`, `DM001
 
 The one region a fix may lay out is its own: the modifier list it writes into, and the whitespace that separates a member it adds from the member above it.
 
+Every fix can be applied to every occurrence in the current file at once, and that is the whole of the fix-all support. A run wider than the file is not offered, because it cannot work: the IDE asks for the diagnostics to fix document by document, answers from the compilation, and these diagnostics are reported by the source generator rather than by the compilation, so the run finds nothing, reports success, and leaves the source untouched. The IDE is therefore left offering only the fix that works, instead of one that silently does nothing.
+
 ### DM0001: Duplicate property name
 
 Occurs when multiple `[SingletonDIProvide]` attributes that can participate in the same consumer dependency set specify the same `propertyName` value. A composition root scopes this validation to providers actually referenced by consumers; unrelated providers do not block a valid root.

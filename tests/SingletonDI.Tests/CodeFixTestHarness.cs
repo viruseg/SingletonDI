@@ -88,12 +88,24 @@ internal static class CodeFixTestHarness
     /// occurrences of one action, not of one provider, so the key selects which of a provider's
     /// actions the run stands for; Roslyn returns no fixes at all when it does not match.
     /// </param>
+    /// <param name="scope">
+    /// The scope the IDE offers the action for. An IDE offers the same action over the document, the
+    /// project and the solution, and a fix-all provider can answer one and refuse another.
+    /// </param>
+    /// <param name="diagnosticsFromCompilation">
+    /// Whether the diagnostics are re-acquired from the compilation, the way Roslyn's own
+    /// <see cref="FixAllContext.DiagnosticProvider"/> does, instead of being handed over. The
+    /// generator reports its diagnostics through the generator driver, not through the compilation,
+    /// so this is the switch that separates the document scope from the project and solution ones.
+    /// </param>
     /// <returns>The fixed document text.</returns>
     internal static async Task<string> ApplyFixAllAsync(
         string source,
         string diagnosticId,
         CodeFixProvider provider,
-        string equivalenceKey)
+        string equivalenceKey,
+        FixAllScope scope = FixAllScope.Document,
+        bool diagnosticsFromCompilation = false)
     {
         var workspace = await CreateWorkspaceAsync(source, diagnosticId);
         var document = workspace.Document;
@@ -104,10 +116,12 @@ internal static class CodeFixTestHarness
             document,
             (TextSpan?)null,
             provider,
-            FixAllScope.Document,
+            scope,
             equivalenceKey,
             [diagnosticId],
-            new GeneratedDiagnosticProvider(workspace.Diagnostics),
+            diagnosticsFromCompilation
+                ? new CompilationDiagnosticProvider()
+                : new GeneratedDiagnosticProvider(workspace.Diagnostics),
             CancellationToken.None);
 
         var action = await fixAllProvider.GetFixAsync(context);
@@ -155,6 +169,42 @@ internal static class CodeFixTestHarness
         public override Task<IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(
             Project project,
             CancellationToken cancellationToken) => Task.FromResult<IEnumerable<Diagnostic>>(diagnostics);
+    }
+
+    /// <summary>
+    /// Answers the way a host that does not override <see cref="FixAllContext.DiagnosticProvider"/>
+    /// does: from the compilation. The generator reports its diagnostics through the generator
+    /// driver rather than through the compilation, so a run that re-acquires them this way cannot
+    /// see a single one of ours.
+    /// </summary>
+    private sealed class CompilationDiagnosticProvider : FixAllContext.DiagnosticProvider
+    {
+        public override async Task<IEnumerable<Diagnostic>> GetDocumentDiagnosticsAsync(
+            Document document,
+            CancellationToken cancellationToken)
+        {
+            var compilation = await document.Project.GetCompilationAsync(cancellationToken)
+                .ConfigureAwait(false);
+            return compilation is null
+                ? []
+                : compilation.GetDiagnostics(cancellationToken).Where(item => item.Location.IsInSource);
+        }
+
+        public override async Task<IEnumerable<Diagnostic>> GetProjectDiagnosticsAsync(
+            Project project,
+            CancellationToken cancellationToken)
+        {
+            var compilation = await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false);
+            return compilation is null ? [] : compilation.GetDiagnostics(cancellationToken);
+        }
+
+        public override async Task<IEnumerable<Diagnostic>> GetAllDiagnosticsAsync(
+            Project project,
+            CancellationToken cancellationToken)
+        {
+            var compilation = await project.GetCompilationAsync(cancellationToken).ConfigureAwait(false);
+            return compilation is null ? [] : compilation.GetDiagnostics(cancellationToken);
+        }
     }
 
     private static async Task<CodeFixWorkspace> CreateWorkspaceAsync(

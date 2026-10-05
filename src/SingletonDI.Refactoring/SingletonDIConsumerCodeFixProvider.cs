@@ -43,11 +43,12 @@ public class SingletonDIConsumerCodeFixProvider : CodeFixProvider
     /// Collecting the flagged arguments per declaration and rewriting each declaration once leaves no
     /// overlap for the merge to resolve, which is what a fix-all run needs to be able to do.
     /// </remarks>
-    private static readonly FixAllProvider DeclarationFixAllProvider = FixAllProvider.Create(
-        static async (context, document, diagnostics) => await RemoveDependenciesAsync(
-            document,
-            diagnostics,
-            context.CancellationToken).ConfigureAwait(false));
+    private static readonly FixAllProvider DeclarationFixAllProvider = new DocumentScopeFixAllProvider(
+        FixAllProvider.Create(
+            static async (context, document, diagnostics) => await RemoveDependenciesAsync(
+                document,
+                diagnostics,
+                context.CancellationToken).ConfigureAwait(false)));
 
     /// <inheritdoc />
     public override ImmutableArray<string> FixableDiagnosticIds => ImmutableArray.Create(DM0010, DM0036);
